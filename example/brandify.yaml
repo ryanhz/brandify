@@ -8,6 +8,9 @@ devices:
   - id: iphone69
     platform: ios
     simulator: iPhone 17 Pro Max   # macOS only
+  - id: ipad13
+    platform: ios
+    simulator: iPad Pro 13-inch (M5)   # 2064×2752, the 13" class App Store Connect requires
 
 capture:
   test: integration_test/brandify_test.dart
