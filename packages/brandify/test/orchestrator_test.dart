@@ -68,6 +68,7 @@ void main() {
   late List<String> testShots;
   late bool sayDone;
   late int exit;
+  late List<String> output;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('bp_orch');
@@ -78,7 +79,9 @@ void main() {
     testShots = ['home', 'detail'];
     sayDone = true;
     exit = 0;
+    output = [];
     runner.onStart = (exe, args) => FakeProcess(body: (proc) async {
+          output.forEach(proc.writeln);
           proc.writeln('00:01 +0: store screenshots');
           return fakeTest(args, testShots, sayDone: sayDone, exit: exit);
         });
@@ -131,6 +134,28 @@ capture: {port: 47999, stable_interval_ms: 0}
         throwsA(isA<BrandifyException>().having((e) => e.message, 'm',
             allOf(contains('failed (exit 1)'), contains('store screenshots')))));
     expect(session.teardowns, 1);
+  });
+
+  test('the build hint only appears when the build failed', () async {
+    exit = 1;
+    // A build that worked, then a failing test: no build hint.
+    output = ["Running Gradle task 'assembleDebug'...                            193.4s",
+        '✓ Built build/app/outputs/flutter-apk/app-debug.apk'];
+    await expectLater(orchestrator().run(),
+        throwsA(isA<BrandifyException>().having((e) => e.message, 'm', isNot(contains('failed to build')))));
+    output = ["Error: Gradle task 'assembleDebug' failed with exit code 1"];
+    await expectLater(orchestrator().run(),
+        throwsA(isA<BrandifyException>().having((e) => e.message, 'm', contains('the app failed to build'))));
+  });
+
+  test('exit 79 ("no tests ran") after a finished session keeps the screenshots', () async {
+    exit = 79;
+    final results = await orchestrator().run(locales: {'en-US'});
+    expect(results.single.shots.map((s) => s.name), ['home', 'detail']);
+    // Without the session's end, 79 is a failure like any other.
+    sayDone = false;
+    await expectLater(orchestrator().run(locales: {'en-US'}),
+        throwsA(isA<BrandifyException>().having((e) => e.message, 'm', contains('failed (exit 79)'))));
   });
 
   test('a test that never says done is an error', () async {

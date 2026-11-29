@@ -174,7 +174,14 @@ class CaptureOrchestrator {
       });
       await Future.wait([outDone, errDone]);
 
-      if (code != 0) {
+      // Exit 79 is package:test's "no tests ran". Flutter 3.50.1 under GitHub
+      // Actions reports that after the test has passed; the session itself
+      // proves the test body ran to the end, so trust it over the count.
+      final finished = server.isDone && server.shots.isNotEmpty;
+      if (code == noTestsRanExit && finished) {
+        logger.warn('$tag `flutter test` exited $noTestsRanExit ("no tests ran"), but the test finished its '
+            'brandify session; using its ${server.shots.length} screenshots.');
+      } else if (code != 0) {
         throw BrandifyException('$tag `flutter test` failed (exit $code).\n${_explain(tail)}');
       }
       if (!server.helloReceived) {
@@ -220,12 +227,19 @@ class CaptureOrchestrator {
       if (text.contains('No supported devices') || text.contains('No devices found') ||
           text.contains('not found'))
         'Hint: `flutter devices` must list the device. Check it is booted and unlocked.',
-      if (text.contains('Gradle task') || text.contains('BUILD FAILED') ||
-          text.contains('Xcode build'))
+      // Only real build errors: "Running Gradle task 'assembleDebug'..." is
+      // in every Android build, including the ones that succeed.
+      if (_buildFailed.hasMatch(text))
         'Hint: the app failed to build. Run the same `flutter test` command yourself to see the full log.',
     ];
     return [...tail.map((l) => '  | $l'), ...hints].join('\n');
   }
+
+  /// package:test's exit code when no tests ran.
+  static const noTestsRanExit = 79;
+
+  static final _buildFailed = RegExp(
+      r"BUILD FAILED|Gradle task '\w+' failed|Error \(Xcode\)|Failed to build iOS app|Could not build the application");
 
   static String _randomId() {
     final r = Random.secure();
