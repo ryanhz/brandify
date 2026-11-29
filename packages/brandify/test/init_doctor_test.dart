@@ -86,6 +86,20 @@ void main() {
       expect(t, contains("await shot('home');"));
       expect(out.lines, contains(contains('flutter pub add dev:brandify_flutter dev:brandify')));
       expect(out.lines, contains(contains('also found: Small')));
+      expect(read('Gemfile'), gemfileTemplate);
+      expect(gemfileListsFastlane(read('Gemfile')), isTrue);
+      expect(out.lines, contains(contains('and a Gemfile (fastlane)')));
+      expect(out.lines, contains(contains('bundle install, then bundle exec fastlane')));
+    });
+
+    test('never touches an existing Gemfile, even with --force', () async {
+      write('pubspec.yaml', _pubspec);
+      const mine = 'source "https://rubygems.org"\ngem "cocoapods"\n';
+      write('Gemfile', mine);
+      final written = await init(FakeRunner()).run(force: true);
+      expect(read('Gemfile'), mine);
+      expect(written.map(p.basename), ['brandify.yaml', 'brandify_test.dart']);
+      expect(out.lines, contains(contains('Your Gemfile doesn\'t list fastlane')));
     });
 
     test('no AVD and no lib/main.dart: placeholders, still a valid config', () async {
@@ -127,6 +141,7 @@ void main() {
       bool xcode = true,
       bool adb = true,
       bool fastlane = false,
+      String? pod,
     }) =>
         (exe, args) {
           final cmd = [p.basename(exe), ...args].join(' ');
@@ -140,6 +155,10 @@ void main() {
           if (cmd == 'xcodebuild -version') return xcode ? ok('Xcode 27.0\nBuild version 27A1\n') : failed();
           if (cmd.startsWith('xcrun simctl list')) {
             return ok(simctl ?? _simctl([('iPhone 17 Pro Max', 'iOS-26-4')]));
+          }
+          if (cmd == 'pod --version') {
+            if (pod == null) throw BrandifyException('Could not run `pod`');
+            return ok('$pod\n');
           }
           if (cmd == 'fastlane --version') {
             if (!fastlane) throw BrandifyException('Could not run `fastlane`');
@@ -210,6 +229,56 @@ void main() {
 
       final missing = fastlane(await doctor(bundle(installed: false)));
       expect((missing.status, missing.hint), (CheckStatus.warn, 'Run `bundle install` next to brandify.yaml.'));
+
+      final noBundler = fastlane(await doctor((exe, args) =>
+          exe == 'bundle' ? throw BrandifyException('Could not run `bundle`') : tools()(exe, args)));
+      expect((noBundler.status, noBundler.title), (CheckStatus.warn, 'fastlane: in the Gemfile, but Bundler not found'));
+      expect(noBundler.hint, contains('gem install bundler'));
+    });
+
+    test('fastlane missing: the hint says exactly what to add', () async {
+      project();
+      Check fastlane(List<Check> cs) => cs.singleWhere((c) => c.title.startsWith('fastlane'));
+      final none = fastlane(await doctor(tools()));
+      expect(none.status, CheckStatus.skip);
+      expect(none.hint, allOf(contains('Add a Gemfile next to brandify.yaml'), contains('  gem "fastlane"'),
+          contains('  source "https://rubygems.org"'), contains('run `bundle install` there.')));
+
+      write('Gemfile', 'source "https://rubygems.org"\ngem "cocoapods"\n');
+      final other = fastlane(await doctor(tools()));
+      expect(other.hint, contains('Your Gemfile doesn\'t list it: add `gem "fastlane"` to it, then run `bundle install`'));
+    });
+
+    test('iOS plugins: Swift Package Manager or CocoaPods (macOS only)', () async {
+      project();
+      Check? plugins(List<Check> cs) => cs.where((c) => c.title.startsWith('iOS plugins')).singleOrNull;
+      // No ios/ folder: nothing to say.
+      expect(plugins(await doctor(tools())), isNull);
+
+      write('ios/Runner.xcodeproj/project.pbxproj', 'x /* FlutterGeneratedPluginSwiftPackage */ y');
+      final spm = plugins(await doctor(tools()))!;
+      expect((spm.status, spm.title),
+          (CheckStatus.ok, 'iOS plugins: Swift Package Manager (no Podfile, no `pod install` needed)'));
+      expect(plugins(await doctor(tools(), mac: false)), isNull);
+
+      write('ios/Podfile', "platform :ios, '13.0'\n");
+      final noPod = plugins(await doctor(tools()))!;
+      expect((noPod.status, noPod.title),
+          (CheckStatus.fail, 'iOS plugins: CocoaPods and Swift Package Manager, but CocoaPods not found'));
+      expect(noPod.hint, contains('brew install cocoapods'));
+      // Only Android selected: a note, since this capture builds no iOS app.
+      final cs = await doctor(tools(), devices: {'pixel'});
+      expect(plugins(cs), isNull, reason: 'no iOS device selected, so no iOS checks');
+
+      final withPod = plugins(await doctor(tools(pod: '1.16.2')))!;
+      expect((withPod.status, withPod.title),
+          (CheckStatus.ok, 'iOS plugins: CocoaPods and Swift Package Manager (CocoaPods 1.16.2; '
+              'the iOS build runs `pod install` itself)'));
+
+      File(p.join(root.path, 'ios/Runner.xcodeproj/project.pbxproj')).writeAsStringSync('nothing');
+      File(p.join(root.path, 'ios/Podfile')).deleteSync();
+      final neither = plugins(await doctor(tools()))!;
+      expect((neither.status, neither.title), (CheckStatus.skip, 'iOS plugins: no ios/Podfile yet'));
     });
 
     test('iOS devices on Linux are a warning, not a failure', () async {

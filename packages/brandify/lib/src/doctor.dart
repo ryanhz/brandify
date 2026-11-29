@@ -392,6 +392,8 @@ class Doctor {
       ];
     }
     final checks = [Check(CheckStatus.ok, 'iOS: ${LineSplitter.split(xcode.stdout).first.trim()}')];
+    final plugins = await _iosPlugins(devices);
+    if (plugins != null) checks.add(plugins);
 
     final r = await _try('xcrun', ['simctl', 'list', '-j', 'devices', 'available']);
     List<SimulatorInfo>? sims;
@@ -420,17 +422,48 @@ class Doctor {
     return checks;
   }
 
+  /// How the app's iOS plugins are linked: Swift Package Manager needs
+  /// nothing more; a Podfile needs CocoaPods, or the iOS build fails. Null
+  /// when the app has no `ios/` folder.
+  Future<Check?> _iosPlugins(List<IosDeviceConfig> devices) async {
+    final ios = p.join(_root, 'ios');
+    if (!Directory(ios).existsSync()) return null;
+    final podfile = File(p.join(ios, 'Podfile')).existsSync();
+    final pbxproj = File(p.join(ios, 'Runner.xcodeproj', 'project.pbxproj'));
+    final spm = pbxproj.existsSync() && pbxproj.readAsStringSync().contains('FlutterGeneratedPluginSwiftPackage');
+    if (!podfile) {
+      return spm
+          ? Check(CheckStatus.ok, 'iOS plugins: Swift Package Manager (no Podfile, no `pod install` needed)')
+          : Check(CheckStatus.skip, 'iOS plugins: no ios/Podfile yet',
+              hint: 'Nothing to do: if a plugin needs CocoaPods, Flutter writes ios/Podfile on the first iOS build '
+                  'and runs `pod install` itself.');
+    }
+    final how = spm ? 'CocoaPods and Swift Package Manager' : 'CocoaPods';
+    final pod = await _try('pod', ['--version']);
+    final version = pod == null || pod.exitCode != 0 ? null : RegExp(r'\d+\.\d+(\.\d+)?').stringMatch(pod.stdout);
+    if (version == null) {
+      return Check(devices.isEmpty ? CheckStatus.warn : CheckStatus.fail, 'iOS plugins: $how, but CocoaPods not found',
+          hint: 'ios/Podfile needs CocoaPods, and the iOS build runs `pod install` with it. '
+              'Install it: `brew install cocoapods`.');
+    }
+    return Check(CheckStatus.ok, 'iOS plugins: $how (CocoaPods $version; the iOS build runs `pod install` itself)');
+  }
+
   // -- fastlane (optional) ---------------------------------------------------
 
   Future<Check> _fastlane() async {
     // A Gemfile next to brandify.yaml that lists fastlane wins: it runs with
     // `bundle exec`, often from vendor/bundle, and isn't on PATH.
     final gemfile = File(p.join(_root, 'Gemfile'));
-    final bundled = gemfile.existsSync() &&
-        RegExp(r'''^\s*gem\s+['"]fastlane['"]''', multiLine: true).hasMatch(gemfile.readAsStringSync());
+    final hasGemfile = gemfile.existsSync();
+    final bundled = hasGemfile && gemfileListsFastlane(gemfile.readAsStringSync());
     if (bundled) {
-      final version = _fastlaneVersion(
-          await _try('bundle', ['exec', 'fastlane', '--version'], workingDirectory: _root));
+      final r = await _try('bundle', ['exec', 'fastlane', '--version'], workingDirectory: _root);
+      if (r == null) {
+        return Check(CheckStatus.warn, 'fastlane: in the Gemfile, but Bundler not found',
+            hint: 'Install Bundler (`gem install bundler`), then run `bundle install` next to brandify.yaml.');
+      }
+      final version = _fastlaneVersion(r);
       if (version == null) {
         return Check(CheckStatus.warn, 'fastlane: in the Gemfile but not installed',
             hint: 'Run `bundle install` next to brandify.yaml.');
@@ -438,17 +471,25 @@ class Doctor {
       return Check(CheckStatus.ok, 'fastlane $version (bundle exec, from the Gemfile)');
     }
     final version = _fastlaneVersion(await _try('fastlane', ['--version']));
-    if (version == null) {
-      return Check(CheckStatus.skip, 'fastlane not found (optional)',
-          hint: 'Only needed to upload what `brandify export` writes (supply, deliver). Install it, or add '
-              '`gem "fastlane"` to a Gemfile next to brandify.yaml and run `bundle install`.');
-    }
-    return Check(CheckStatus.ok, 'fastlane $version');
+    if (version != null) return Check(CheckStatus.ok, 'fastlane $version');
+    final lines = gemfileTemplate.split('\n').where((l) => l.isNotEmpty).map((l) => '  $l').join('\n');
+    return Check(CheckStatus.skip, 'fastlane not found (optional)',
+        hint: 'Only needed to upload what `brandify export` writes (supply, deliver). '
+            '${hasGemfile ? 'Your Gemfile doesn\'t list it: add `gem "fastlane"` to it, then' : 'Add a Gemfile next to '
+                'brandify.yaml with these lines (`brandify init` writes it for new setups):\n$lines\nthen'} '
+            'run `bundle install` there.');
   }
 
   static String? _fastlaneVersion(CommandResult? r) =>
       r == null || r.exitCode != 0 ? null : RegExp(r'fastlane (\d+\.\d+\.\d+)').firstMatch(r.stdout)?.group(1);
 }
+
+/// The Gemfile `brandify init` writes: fastlane, run with `bundle exec`.
+const gemfileTemplate = 'source "https://rubygems.org"\n\ngem "fastlane"\n';
+
+/// Whether a Gemfile has a `gem "fastlane"` line.
+bool gemfileListsFastlane(String gemfile) =>
+    RegExp(r'''^\s*gem\s+['"]fastlane['"]''', multiLine: true).hasMatch(gemfile);
 
 /// AVD names from `emulator -list-avds` (which can mix in `INFO |` lines).
 List<String> parseAvdList(String out) => [

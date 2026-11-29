@@ -5,7 +5,7 @@ import 'package:yaml/yaml.dart';
 
 import 'config.dart';
 import 'device/android.dart';
-import 'doctor.dart' show parseAvdList;
+import 'doctor.dart' show gemfileListsFastlane, gemfileTemplate, parseAvdList;
 import 'logger.dart';
 import 'process.dart';
 
@@ -119,7 +119,9 @@ ${hasMain ? '''    app.main();
 ''';
 
 /// `brandify init`: writes `brandify.yaml` and the capture test into a
-/// Flutter app. Never overwrites without [force].
+/// Flutter app, and a Gemfile for fastlane when there is none. Never
+/// overwrites `brandify.yaml` or the test without [force], and never an
+/// existing Gemfile, which may hold other gems.
 class Initializer {
   Initializer({required this.root, required this.runner, required this.logger, Map<String, String>? env})
       : env = env ?? Platform.environment;
@@ -159,7 +161,14 @@ class Initializer {
     File(test)
       ..parent.createSync(recursive: true)
       ..writeAsStringSync(captureTestTemplate(package: package, hasMain: hasMain));
-    logger.info('Wrote brandify.yaml and integration_test/brandify_test.dart.');
+    final gemfile = File(p.join(root, 'Gemfile'));
+    final hadGemfile = gemfile.existsSync();
+    if (!hadGemfile) gemfile.writeAsStringSync(gemfileTemplate);
+    logger.info('Wrote brandify.yaml, integration_test/brandify_test.dart'
+        '${hadGemfile ? '' : ' and a Gemfile (fastlane)'}.');
+    if (hadGemfile && !gemfileListsFastlane(gemfile.readAsStringSync())) {
+      logger.info('Your Gemfile doesn\'t list fastlane; add `gem "fastlane"` to upload with it.');
+    }
     if (avds.isNotEmpty) {
       logger.info('Android: using AVD ${avds.first}${avds.length > 1 ? ' (also found: ${avds.skip(1).join(', ')})' : ''}.');
     } else {
@@ -183,7 +192,8 @@ class Initializer {
         '     dart run brandify rename     (name and IDs; commit first, it edits android/ and ios/)\n'
         '     dart run brandify icons      (launcher icons; needs dev:flutter_launcher_icons)\n'
         '     dart run brandify metadata   (store listing text -> fastlane)');
-    return [config, test];
+    logger.info('  ${++n}. To upload (optional): bundle install, then bundle exec fastlane supply / deliver');
+    return [config, test, if (!hadGemfile) gemfile.path];
   }
 
   Future<List<String>> _avds() async {

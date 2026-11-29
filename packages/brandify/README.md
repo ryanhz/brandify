@@ -9,7 +9,7 @@ brandify takes an unbranded Flutter app to a branded store presence. You describ
 
 | Command | What it does |
 |---|---|
-| `init` | Writes `brandify.yaml` (with `app:`, `metadata:` and `app_store:` to fill in, each field commented) and a capture test |
+| `init` | Writes `brandify.yaml` (with `app:`, `metadata:` and `app_store:` to fill in, each field commented), a capture test and, if there is none, a `Gemfile` for fastlane |
 | `doctor` | Checks the tools, devices and config, and says what the stores still need; changes nothing |
 | `build` | Store screenshots (and the Google Play feature graphic): `capture` → `frame` → `export`, in one unattended run |
 | `rename` | Sets the display name, Android package and iOS bundle ID in `android/` and `ios/` (dry run unless `--force`) |
@@ -100,7 +100,8 @@ dart run brandify icons    # launcher icons from app.logo_path
 dart run brandify metadata # store listing text into fastlane's folders
 ```
 
-`init` picks an existing AVD if it finds one and never overwrites files (`--force` does). It also
+`init` picks an existing AVD if it finds one and never overwrites files (`--force` does, except a
+`Gemfile`: it writes one listing only fastlane when there is none, and never touches an existing one). It also
 writes an `app:` and a `metadata:` block with every field empty and a comment on what goes there;
 fill them in, then run `rename`, `icons` and `metadata` yourself. `init` never runs them, and
 leaving the blocks empty doesn't stop a capture.
@@ -118,7 +119,10 @@ on exactly what this capture produced, so older captures of other devices or loc
 
 Checks Flutter (3.35.3 or newer), that your app depends on `brandify_flutter`, `brandify.yaml` and
 the capture test, the Android SDK (`adb`, `emulator`, each configured AVD), Xcode and each configured
-simulator, fastlane (optional), and the `app:` and `metadata:` blocks: whether `app.name`,
+simulator, how the app's iOS plugins are linked (on macOS: Swift Package Manager needs no Podfile and no
+`pod install`; a Podfile needs CocoaPods installed), fastlane (optional: from the `Gemfile` with
+`bundle exec`, or on PATH; when it's missing, the exact Gemfile lines to add), and the `app:` and
+`metadata:` blocks: whether `app.name`,
 `app.android_package` and `app.ios_bundle_id` are filled in, whether `app.logo_path` exists and is a
 square PNG (and `flutter_launcher_icons` is a dependency), whether each `metadata:` locale has
 what both stores need, which `app_store:` fields App Store Connect still needs before a submission
