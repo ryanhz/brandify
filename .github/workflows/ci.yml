@@ -18,6 +18,8 @@ concurrency:
 env:
   AVD: brandify_pixel
   SYSTEM_IMAGE: system-images;android-36;google_apis;x86_64
+  # Emulator 36.1.9. 37.x drops the adb connection to the app; see the install step.
+  EMULATOR_BUILD: "13823996"
 
 jobs:
   test:
@@ -96,6 +98,16 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$sdk/sdkmanager" --licenses >/dev/null || true
           "$sdk/sdkmanager" platform-tools emulator "$SYSTEM_IMAGE" >/dev/null
+          # Newer emulators drop the host's adb connection to the app's VM
+          # service right after launch, so `flutter test` sees no tests.
+          curl -fsSL -o "$RUNNER_TEMP/emulator.zip" "https://dl.google.com/android/repository/emulator-linux_x64-$EMULATOR_BUILD.zip"
+          # Keep sdkmanager's package.xml: avdmanager needs it to see an emulator.
+          cp "$ANDROID_HOME/emulator/package.xml" "$RUNNER_TEMP/emulator-package.xml"
+          rm -rf "$ANDROID_HOME/emulator"
+          unzip -q "$RUNNER_TEMP/emulator.zip" -d "$ANDROID_HOME"
+          cp "$RUNNER_TEMP/emulator-package.xml" "$ANDROID_HOME/emulator/package.xml"
+          sudo apt-get install -y -qq libpulse0 >/dev/null
+          "$ANDROID_HOME/emulator/emulator" -version | head -1
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_8
           "$ANDROID_HOME/emulator/emulator" -list-avds | tee avds.txt
